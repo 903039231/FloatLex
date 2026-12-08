@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">浮词 / FloatLex logo mark</title>
+  <desc id="desc">A standalone open-book speech bubble mark in the FloatLex blue-to-teal gradient.</desc>
+  <defs>
+    <linearGradient id="markGradient" x1="115" y1="146" x2="399" y2="411" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3478F6"/>
+      <stop offset=".52" stop-color="#2B9BE0"/>
+      <stop offset="1" stop-color="#16C7A7"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#markGradient)">
+    <path d="M256 171C230 153 200 149 171 157C143 165 125 189 125 221V305C125 325 138 337 156 332C185 324 215 325 242 334C249 336 254 331 256 326C258 331 263 336 270 334C297 325 327 324 356 332C374 337 387 325 387 305V221C387 189 369 165 341 157C312 149 282 153 256 171Z"/>
+    <path d="M286 320C302 344 318 363 342 381C334 360 334 339 339 319C323 327 305 327 286 320Z"/>
+  </g>
+  <path d="M256 186V258" fill="none" stroke="#FFFFFF" stroke-opacity=".34" stroke-linecap="round" stroke-width="12"/>
+  <g fill="none" stroke="#FFFFFF" stroke-opacity=".2" stroke-linecap="round" stroke-width="8">
+    <path d="M154 295C181 287 212 288 238 297"/>
+    <path d="M358 295C331 287 300 288 274 297"/>
+  </g>
+</svg>
