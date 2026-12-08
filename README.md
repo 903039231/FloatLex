@@ -6,7 +6,8 @@ Windows 10/11 x64 的轻量悬浮英文词典与翻译工具。窗口贴边自�
 
 ## 下载
 
-**[下载 Windows 便携版 ZIP](https://github.com/903039231/FloatLex/releases/latest/download/FloatLex-Windows-x64-v1.0.0.zip)**
+- **[Windows 便携版 ZIP](https://github.com/903039231/FloatLex/releases/latest/download/FloatLex-Windows-x64-v1.0.0.zip)**
+- **[独立 EXE 直接下载](https://github.com/903039231/FloatLex/releases/latest/download/FloatLex.exe)**
 
 解压后双击 `FloatLex.exe`，无需安装。首次运行如遇 SmartScreen，请选择“更多信息 → 仍要运行”。
 
