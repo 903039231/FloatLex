@@ -1078,7 +1078,7 @@ class SettingsView(QScrollArea):
         about_text = QVBoxLayout()
         about_text.setSpacing(2)
         about_text.addWidget(make_label("浮词 FloatLex", "settingsTitle"))
-        about_text.addWidget(make_label("版本 1.1.0  ·  为 Windows 打造", "settingsCaption"))
+        about_text.addWidget(make_label("版本 1.1.1  ·  为 Windows 打造", "settingsCaption"))
         row_layout.addLayout(about_text, 1)
         about_layout.addWidget(about_row)
         layout.addWidget(about_card)

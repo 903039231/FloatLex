@@ -21,7 +21,7 @@ if (-not (Test-Path -LiteralPath $sourceExe)) {
     throw "Build failed: dist\FloatLex.exe was not created."
 }
 
-$packageName = "FloatLex-Windows-x64-v1.1.0"
+$packageName = "FloatLex-Windows-x64-v1.1.1"
 $packageDir = Join-Path $PSScriptRoot "outputs\$packageName"
 $packageZip = Join-Path $PSScriptRoot "outputs\$packageName.zip"
 $standaloneExe = Join-Path $PSScriptRoot "outputs\FloatLex.exe"
@@ -38,7 +38,7 @@ Compress-Archive -Path (Join-Path $packageDir "*") -DestinationPath $packageZip 
 
 $hash = (Get-FileHash -LiteralPath $packageZip -Algorithm SHA256).Hash
 $exeHash = (Get-FileHash -LiteralPath $standaloneExe -Algorithm SHA256).Hash
-$checksumPath = Join-Path $PSScriptRoot "outputs\FloatLex-v1.1.0-SHA256.txt"
+$checksumPath = Join-Path $PSScriptRoot "outputs\FloatLex-v1.1.1-SHA256.txt"
 @(
     "$exeHash  FloatLex.exe"
     "$hash  $packageName.zip"

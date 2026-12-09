@@ -6,7 +6,7 @@ Windows 10/11 x64 的轻量悬浮英文词典与翻译工具。窗口贴边自�
 
 ## 下载
 
-- **[Windows 便携版 ZIP](https://github.com/903039231/FloatLex/releases/latest/download/FloatLex-Windows-x64-v1.1.0.zip)**
+- **[Windows 便携版 ZIP](https://github.com/903039231/FloatLex/releases/latest/download/FloatLex-Windows-x64-v1.1.1.zip)**
 - **[独立 EXE 直接下载](https://github.com/903039231/FloatLex/releases/latest/download/FloatLex.exe)**
 
 解压后双击 `FloatLex.exe`，无需安装。首次运行如遇 SmartScreen，请选择“更多信息 → 仍要运行”。
@@ -16,7 +16,7 @@ Windows 10/11 x64 的轻量悬浮英文词典与翻译工具。窗口贴边自�
 - 单词音标、英美发音、中英双解、例句和联想搜索
 - 英文整句翻译，中文自动翻译为英文
 - 截图框选文字，本地 OCR 识别后自动翻译；默认快捷键 `Ctrl + Alt + S`
-- 左右贴边自动隐藏，悬停展开；默认热键 `Ctrl + Alt + Space`
+- 左右贴边自动隐藏，悬停快速展开；默认热键 `Ctrl + Alt + Space`
 - 生词本、查询历史、剪贴板查询、系统托盘和开机启动
 - 数据仅保存在本机 `%APPDATA%\FloatLex\state.json`
 

@@ -80,6 +80,10 @@ CARD_WIDTH = 430
 CARD_HEIGHT = 720
 HANDLE_WIDTH = 17
 HANDLE_HEIGHT = 116
+EDGE_HOVER_DELAY_MS = 60
+EDGE_REVEAL_WIDTH = 96
+SHOW_ANIMATION_MS = 150
+HIDE_ANIMATION_MS = 170
 
 
 def resource_path(relative: str) -> Path:
@@ -195,7 +199,7 @@ class EdgeHandle(QWidget):
         self._hover = False
         self._expand_timer = QTimer(self)
         self._expand_timer.setSingleShot(True)
-        self._expand_timer.setInterval(260)
+        self._expand_timer.setInterval(EDGE_HOVER_DELAY_MS)
         self._expand_timer.timeout.connect(self._hover_expand)
 
     def set_side(self, side: str) -> None:
@@ -644,9 +648,9 @@ class MainWindow(QWidget):
         available = self._available_rect()
         side = str(self.store.get_setting("dock_side", "right"))
         if side == "left":
-            start = QPoint(available.left() - self.width() + 26, self.y())
+            start = QPoint(available.left() - self.width() + EDGE_REVEAL_WIDTH, self.y())
         else:
-            start = QPoint(available.right() - 26, self.y())
+            start = QPoint(available.right() - EDGE_REVEAL_WIDTH, self.y())
 
         should_animate = (
             bool(self.store.get_setting("animate", True)) if animate is None else animate
@@ -703,9 +707,11 @@ class MainWindow(QWidget):
             except RuntimeError:
                 pass
         self._animation = QPropertyAnimation(self, b"pos", self)
-        self._animation.setDuration(230 if mode == "show" else 190)
+        self._animation.setDuration(
+            SHOW_ANIMATION_MS if mode == "show" else HIDE_ANIMATION_MS
+        )
         self._animation.setEasingCurve(
-            QEasingCurve.Type.OutCubic if mode == "show" else QEasingCurve.Type.InCubic
+            QEasingCurve.Type.OutQuint if mode == "show" else QEasingCurve.Type.InCubic
         )
         self._animation.setStartValue(self.pos())
         self._animation.setEndValue(target)
