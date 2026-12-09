@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -466,6 +467,280 @@ class SearchResultsView(QScrollArea):
         return make_label(str(count), "countBadge")
 
 
+class ScreenshotPreview(QWidget):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._image = QImage()
+        self.setMinimumHeight(104)
+        self.setMaximumHeight(146)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_image(self, image: QImage) -> None:
+        self._image = image
+        self.update()
+
+    def sizeHint(self) -> QSize:
+        return QSize(360, 122)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 12, 12)
+        painter.setClipPath(clip)
+        painter.fillRect(rect, QColor("#0B1728"))
+        if self._image.isNull():
+            painter.setPen(QColor(162, 189, 208))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "截图预览")
+        else:
+            target = self._image.size().scaled(
+                int(rect.width()) - 14,
+                int(rect.height()) - 14,
+                Qt.AspectRatioMode.KeepAspectRatio,
+            )
+            x = rect.left() + (rect.width() - target.width()) / 2
+            y = rect.top() + (rect.height() - target.height()) / 2
+            painter.drawImage(
+                QRectF(x, y, target.width(), target.height()),
+                self._image,
+            )
+        painter.setClipping(False)
+        painter.setPen(QColor(91, 157, 201, 115))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect, 12, 12)
+
+
+class ScreenshotTranslationView(QScrollArea):
+    scan_requested = Signal()
+    back_requested = Signal()
+    copy_requested = Signal(str, str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._content = QWidget()
+        self._content.setObjectName("scrollContent")
+        self.setWidget(self._content)
+        self._layout = QVBoxLayout(self._content)
+        self._layout.setContentsMargins(18, 8, 14, 24)
+        self._layout.setSpacing(11)
+        self.current_image = QImage()
+        self.current_text = ""
+        self.current_translation = ""
+
+    def _start_page(self) -> None:
+        clear_layout(self._layout)
+        self.verticalScrollBar().setValue(0)
+
+    def _header(self, title: str, subtitle: str, eyebrow: str) -> None:
+        header = QFrame()
+        header.setObjectName("screenshotHeader")
+        layout = QVBoxLayout(header)
+        layout.setContentsMargins(17, 14, 16, 15)
+        layout.setSpacing(5)
+        top = QHBoxLayout()
+        top.setSpacing(7)
+        top.addWidget(icon_label("scan", "#75E2F2", 18))
+        top.addWidget(make_label(eyebrow, "screenshotEyebrow"))
+        top.addStretch(1)
+        top.addWidget(make_label("OFFLINE OCR", "screenshotBadge"))
+        layout.addLayout(top)
+        layout.addWidget(make_label(title, "screenshotTitle", wrap=True))
+        layout.addWidget(make_label(subtitle, "screenshotSubtitle", wrap=True))
+        self._layout.addWidget(header)
+
+    def _preview(self, image: QImage) -> None:
+        self.current_image = image
+        preview = ScreenshotPreview()
+        preview.set_image(image)
+        self._layout.addWidget(preview)
+
+    def _progress(self, text: str) -> None:
+        progress = QProgressBar()
+        progress.setObjectName("loadingBar")
+        progress.setRange(0, 0)
+        progress.setTextVisible(False)
+        self._layout.addWidget(progress)
+        hint = make_label(text, "faint", wrap=True)
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._layout.addWidget(hint)
+        cancel = QPushButton("取消并返回")
+        cancel.setObjectName("softButton")
+        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel.clicked.connect(self.back_requested)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(cancel)
+        row.addStretch(1)
+        self._layout.addLayout(row)
+
+    def show_ocr_loading(self, image: QImage) -> None:
+        self._start_page()
+        self.current_text = ""
+        self.current_translation = ""
+        self._header(
+            "正在识别截图文字",
+            "框选区域已截取，离线 OCR 正在分析中。",
+            "SCREENSHOT TRANSLATION · 截图翻译",
+        )
+        self._preview(image)
+        self._progress("首次识别会加载本地模型，请稍候…")
+        self._layout.addStretch(1)
+
+    def show_translation_loading(self, image: QImage, text: str) -> None:
+        self._start_page()
+        self.current_text = text
+        self.current_translation = ""
+        self._header(
+            "文字已识别，正在翻译",
+            "识别结果来自本地 OCR，译文由在线服务生成。",
+            "TRANSLATING · 正在翻译",
+        )
+        self._preview(image)
+        self._recognized_card(text)
+        self._progress("正在请求在线翻译服务…")
+        self._layout.addStretch(1)
+
+    def show_result(
+        self,
+        image: QImage,
+        text: str,
+        translation: str,
+        provider: str,
+        confidence: float = 0.0,
+    ) -> None:
+        self._start_page()
+        self.current_text = text
+        self.current_translation = translation
+        self._header(
+            "截图翻译完成",
+            "已识别框选区域，并自动翻译为目标语言。",
+            "SCREENSHOT TRANSLATION · 截图翻译",
+        )
+        self._preview(image)
+
+        card = QFrame()
+        card.setObjectName("translationCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(17, 14, 15, 16)
+        layout.setSpacing(9)
+        top = QHBoxLayout()
+        top.addWidget(make_label("TRANSLATION · 译文", "eyebrow"))
+        top.addStretch(1)
+        copy_button = IconButton(
+            "copy",
+            "复制译文",
+            size=27,
+            icon_size=15,
+            color=COLORS["muted"],
+        )
+        copy_button.clicked.connect(
+            lambda: self.copy_requested.emit(translation, "译文")
+        )
+        top.addWidget(copy_button)
+        layout.addLayout(top)
+        translated = make_label(translation, "translationBig", wrap=True, selectable=True)
+        layout.addWidget(translated)
+        footer = QHBoxLayout()
+        footer.addWidget(icon_label("globe", COLORS["faint"], 14))
+        footer.addWidget(make_label(provider, "faint"))
+        footer.addStretch(1)
+        target = "中文 → EN" if self._has_chinese(text) else "EN → 中文"
+        footer.addWidget(make_label(target, "sourceBadge"))
+        layout.addLayout(footer)
+        self._layout.addWidget(card)
+
+        self._recognized_card(text, confidence)
+        self._actions("重新框选")
+        tip = make_label(
+            "截图识别在本机离线完成；仅识别后的文字会发送给在线翻译服务。",
+            "faint",
+            wrap=True,
+        )
+        self._layout.addWidget(tip)
+        self._layout.addStretch(1)
+
+    def show_error(self, image: QImage, message: str, text: str = "") -> None:
+        self._start_page()
+        self.current_text = text
+        self.current_translation = ""
+        self._header(
+            "这次没有完成截图翻译",
+            "可以检查选区或网络状态，再试一次。",
+            "SCREENSHOT TRANSLATION · 截图翻译",
+        )
+        self._preview(image)
+        card = QFrame()
+        card.setObjectName("emptyCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(8)
+        layout.addWidget(_icon_bubble("scan"), 0, Qt.AlignmentFlag.AlignHCenter)
+        title = make_label("无法完成识别或翻译", "primaryTranslation", wrap=True)
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(title)
+        detail = make_label(message, "muted", wrap=True)
+        detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(detail)
+        self._layout.addWidget(card)
+        if text:
+            self._recognized_card(text)
+        self._actions("重新截图")
+        self._layout.addStretch(1)
+
+    def _recognized_card(self, text: str, confidence: float = 0.0) -> None:
+        card = QFrame()
+        card.setObjectName("ocrCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 11, 12, 12)
+        layout.setSpacing(7)
+        top = QHBoxLayout()
+        top.addWidget(make_label("RECOGNIZED TEXT · 识别文本", "eyebrow"))
+        top.addStretch(1)
+        if confidence > 0:
+            top.addWidget(make_label(f"{round(confidence * 100)}%", "ocrConfidence"))
+        copy_button = IconButton(
+            "copy",
+            "复制识别文本",
+            size=25,
+            icon_size=14,
+            color=COLORS["faint"],
+        )
+        copy_button.clicked.connect(
+            lambda: self.copy_requested.emit(text, "识别文本")
+        )
+        top.addWidget(copy_button)
+        layout.addLayout(top)
+        body = make_label(text, "bodyText", wrap=True, selectable=True)
+        layout.addWidget(body)
+        self._layout.addWidget(card)
+
+    def _actions(self, scan_label: str) -> None:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        scan = QPushButton(scan_label)
+        scan.setObjectName("primaryButton")
+        scan.setCursor(Qt.CursorShape.PointingHandCursor)
+        scan.setIcon(make_icon("scan", COLORS["white"], 15))
+        scan.setIconSize(QSize(15, 15))
+        scan.clicked.connect(self.scan_requested)
+        row.addWidget(scan)
+        back = QPushButton("回到查词")
+        back.setObjectName("softButton")
+        back.setCursor(Qt.CursorShape.PointingHandCursor)
+        back.clicked.connect(self.back_requested)
+        row.addWidget(back)
+        row.addStretch(1)
+        self._layout.addLayout(row)
+
+    @staticmethod
+    def _has_chinese(text: str) -> bool:
+        return any("\u3400" <= char <= "\u9fff" for char in text)
+
+
 class LibraryRow(ClickableFrame):
     remove_requested = Signal()
 
@@ -651,6 +926,8 @@ class SettingsView(QScrollArea):
         startup_active: bool = False,
         hotkey_active: bool = True,
         hotkey_text: str = "Ctrl + Alt + Space",
+        screenshot_hotkey_active: bool = True,
+        screenshot_hotkey_text: str = "Ctrl + Alt + S",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -721,6 +998,31 @@ class SettingsView(QScrollArea):
             if index < len(keys) - 1:
                 hotkey_layout.addWidget(make_label("+", "faint"))
         startup_layout.addWidget(hotkey_row)
+        startup_layout.addWidget(make_divider())
+        screenshot_hotkey_row = QWidget()
+        screenshot_hotkey_layout = QHBoxLayout(screenshot_hotkey_row)
+        screenshot_hotkey_layout.setContentsMargins(13, 10, 12, 10)
+        screenshot_hotkey_layout.setSpacing(9)
+        screenshot_hotkey_layout.addWidget(icon_label("scan", COLORS["accent"], 17))
+        screenshot_text = QVBoxLayout()
+        screenshot_text.setSpacing(2)
+        screenshot_text.addWidget(make_label("截图翻译", "settingsTitle"))
+        screenshot_status = (
+            "已全局启用，按一次即可框选屏幕"
+            if screenshot_hotkey_active
+            else "快捷键被占用，可从搜索框或托盘启动"
+        )
+        screenshot_text.addWidget(make_label(screenshot_status, "settingsCaption"))
+        screenshot_hotkey_layout.addLayout(screenshot_text, 1)
+        screenshot_keys = [
+            part.strip() for part in screenshot_hotkey_text.split("+") if part.strip()
+        ]
+        for index, key in enumerate(screenshot_keys):
+            keycap = make_label(key, "keycap")
+            screenshot_hotkey_layout.addWidget(keycap)
+            if index < len(screenshot_keys) - 1:
+                screenshot_hotkey_layout.addWidget(make_label("+", "faint"))
+        startup_layout.addWidget(screenshot_hotkey_row)
         layout.addWidget(startup_card)
 
         layout.addWidget(make_label("数据与隐私", "sectionTitle"))
@@ -776,7 +1078,7 @@ class SettingsView(QScrollArea):
         about_text = QVBoxLayout()
         about_text.setSpacing(2)
         about_text.addWidget(make_label("浮词 FloatLex", "settingsTitle"))
-        about_text.addWidget(make_label("版本 1.0.0  ·  为 Windows 打造", "settingsCaption"))
+        about_text.addWidget(make_label("版本 1.1.0  ·  为 Windows 打造", "settingsCaption"))
         row_layout.addLayout(about_text, 1)
         about_layout.addWidget(about_row)
         layout.addWidget(about_card)

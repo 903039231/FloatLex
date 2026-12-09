@@ -146,6 +146,7 @@ class SearchBox(QFrame):
     submitted = Signal(str)
     text_changed = Signal(str)
     escape_pressed = Signal()
+    screenshot_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -180,6 +181,16 @@ class SearchBox(QFrame):
         self.clear_button.clicked.connect(self.clear)
         self.clear_button.hide()
         layout.addWidget(self.clear_button)
+
+        self.screenshot_button = IconButton(
+            "scan",
+            "截图翻译",
+            size=27,
+            icon_size=16,
+            color=COLORS["muted"],
+        )
+        self.screenshot_button.clicked.connect(self.screenshot_requested)
+        layout.addWidget(self.screenshot_button)
 
         hint = make_label("↵", "faint")
         hint.setStyleSheet(
@@ -229,6 +240,9 @@ class SearchBox(QFrame):
     def clear(self) -> None:
         self.input.clear()
         self.input.setFocus()
+
+    def set_screenshot_shortcut(self, shortcut: str) -> None:
+        self.screenshot_button.setToolTip(f"截图翻译（{shortcut}）")
 
 
 class ToggleSwitch(QAbstractButton):
@@ -686,6 +700,7 @@ class HomeView(QScrollArea):
         guide_layout.setSpacing(0)
         tips = (
             ("search", "即输即查", "单词、短语或整句都可以直接查询"),
+            ("scan", "截图翻译", "框选屏幕文字，离线识别后自动翻译"),
             ("pin", "固定窗口", "点击图钉，让释义一直留在屏幕边缘"),
             ("globe", "中英互译", "中文输入会自动翻译成英文"),
         )

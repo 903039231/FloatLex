@@ -26,6 +26,12 @@ HOTKEY_CANDIDATES = (
     ("Ctrl + Shift + Space", MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 0x20),
 )
 
+SCREENSHOT_HOTKEY_CANDIDATES = (
+    ("Ctrl + Alt + S", MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x53),
+    ("Ctrl + Alt + X", MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x58),
+    ("Ctrl + Alt + F3", MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x72),
+)
+
 
 def _startup_command() -> str:
     if getattr(sys, "frozen", False):
@@ -78,13 +84,20 @@ def set_startup_enabled(enabled: bool) -> tuple[bool, str]:
 
 
 class NativeHotkey:
-    def __init__(self, callback: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        callback: Callable[[], None],
+        candidates: tuple[tuple[str, int, int], ...] = HOTKEY_CANDIDATES,
+        id_base: int = 0x464C,
+    ) -> None:
         self._callback = callback
+        self._candidates = candidates
+        self._id_base = id_base
         self._registered = False
         self._event_filter: object | None = None
         self._user32 = None
         self._hotkey_id = 0
-        self.shortcut_text = HOTKEY_CANDIDATES[0][0]
+        self.shortcut_text = candidates[0][0]
 
     @property
     def registered(self) -> bool:
@@ -96,8 +109,8 @@ class NativeHotkey:
         try:
             user32 = ctypes.windll.user32
             self._user32 = user32
-            for index, (label, modifiers, virtual_key) in enumerate(HOTKEY_CANDIDATES):
-                hotkey_id = 0x464C + index
+            for index, (label, modifiers, virtual_key) in enumerate(self._candidates):
+                hotkey_id = self._id_base + index
                 if user32.RegisterHotKey(None, hotkey_id, modifiers, virtual_key):
                     self._hotkey_id = hotkey_id
                     self.shortcut_text = label

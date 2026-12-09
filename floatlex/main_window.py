@@ -22,6 +22,8 @@ from PySide6.QtGui import (
     QCursor,
     QGuiApplication,
     QIcon,
+    QImage,
+    QKeyEvent,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -47,16 +49,24 @@ except ImportError:  # pragma: no cover - optional at runtime
     QAudioOutput = None
     QMediaPlayer = None
 
-from .data import DictionaryService, LookupResult
+from .data import DictionaryService, LookupResult, TextTranslationService
+from .ocr import OCRService, OCRText
+from .screenshot import ScreenSelectionOverlay
 from .storage import Store
 from .system import (
+    SCREENSHOT_HOTKEY_CANDIDATES,
     NativeHotkey,
     is_startup_enabled,
     open_data_directory,
     set_startup_enabled,
 )
 from .theme import COLORS, logo_pixmap
-from .views import LibraryView, SearchResultsView, SettingsView
+from .views import (
+    LibraryView,
+    ScreenshotTranslationView,
+    SearchResultsView,
+    SettingsView,
+)
 from .widgets import (
     HomeView,
     IconButton,
@@ -264,6 +274,15 @@ class MainWindow(QWidget):
         self._auto_hide_armed = False
         self._outside_since: float | None = None
         self._last_page = "search"
+        self._selection_overlay: ScreenSelectionOverlay | None = None
+        self._capture_screen = None
+        self._capture_pending = False
+        self._screenshot_was_shown = False
+        self._screenshot_request = 0
+        self._screenshot_translation_request = 0
+        self._screenshot_image = QImage()
+        self._screenshot_text = ""
+        self._screenshot_confidence = 0.0
 
         self._screen = QGuiApplication.primaryScreen()
         self._screen.availableGeometryChanged.connect(self._screen_geometry_changed)
@@ -280,6 +299,14 @@ class MainWindow(QWidget):
 
         self._hotkey = NativeHotkey(self.toggle_window)
         self._hotkey_active = self._hotkey.register()
+        self._screenshot_hotkey = NativeHotkey(
+            self.start_screenshot_translation,
+            candidates=SCREENSHOT_HOTKEY_CANDIDATES,
+            id_base=0x474C,
+        )
+        self._screenshot_hotkey_active = self._screenshot_hotkey.register()
+        self._ocr_service = OCRService(self)
+        self._screenshot_translator = TextTranslationService(self)
 
         self._build_window()
         self._build_tray()
@@ -289,6 +316,7 @@ class MainWindow(QWidget):
         self._update_topbar_state()
         self.home_view.set_shortcut_text(self._hotkey.shortcut_text)
         self.home_view.set_recent(self.store.history)
+        self.search_box.set_screenshot_shortcut(self._screenshot_hotkey.shortcut_text)
         self._auto_hide_timer.start()
 
     def _build_window(self) -> None:
@@ -323,9 +351,11 @@ class MainWindow(QWidget):
         self.home_view = HomeView()
         self.results_view = SearchResultsView()
         self.suggestions_view = SuggestionsView()
+        self.screenshot_view = ScreenshotTranslationView()
         self.search_stack.addWidget(self.home_view)
         self.search_stack.addWidget(self.results_view)
         self.search_stack.addWidget(self.suggestions_view)
+        self.search_stack.addWidget(self.screenshot_view)
         search_layout.addWidget(self.search_stack, 1)
         self.pages.addWidget(self.search_page)
 
@@ -336,6 +366,8 @@ class MainWindow(QWidget):
             startup_active=self._startup,
             hotkey_active=self._hotkey_active,
             hotkey_text=self._hotkey.shortcut_text,
+            screenshot_hotkey_active=self._screenshot_hotkey_active,
+            screenshot_hotkey_text=self._screenshot_hotkey.shortcut_text,
         )
         self.pages.addWidget(self.settings_view)
 
@@ -437,6 +469,12 @@ class MainWindow(QWidget):
         self.tray_toggle_action = QAction("贴边隐藏", self)
         self.tray_toggle_action.triggered.connect(self.toggle_window)
         self.tray_menu.addAction(self.tray_toggle_action)
+        screenshot_action = QAction(
+            f"截图翻译  ({self._screenshot_hotkey.shortcut_text})",
+            self,
+        )
+        screenshot_action.triggered.connect(self.start_screenshot_translation)
+        self.tray_menu.addAction(screenshot_action)
         clipboard_action = QAction("查询剪贴板内容", self)
         clipboard_action.triggered.connect(self.query_clipboard)
         self.tray_menu.addAction(clipboard_action)
@@ -482,9 +520,14 @@ class MainWindow(QWidget):
         self.search_box.text_changed.connect(self._on_search_text_changed)
         self.search_box.submitted.connect(self.search)
         self.search_box.escape_pressed.connect(self._on_escape)
+        self.search_box.screenshot_requested.connect(self.start_screenshot_translation)
         self.service.lookup_ready.connect(self._on_lookup_ready)
         self.service.lookup_failed.connect(self._on_lookup_failed)
         self.service.suggestions_ready.connect(self._on_suggestions)
+        self._ocr_service.recognized.connect(self._on_ocr_recognized)
+        self._ocr_service.failed.connect(self._on_ocr_failed)
+        self._screenshot_translator.translated.connect(self._on_screenshot_translated)
+        self._screenshot_translator.failed.connect(self._on_screenshot_translation_failed)
 
         self.home_view.search_requested.connect(self.search)
         self.home_view.library_requested.connect(self.open_library)
@@ -495,6 +538,9 @@ class MainWindow(QWidget):
         self.results_view.query_requested.connect(self.search)
         self.results_view.refresh_requested.connect(self.search)
         self.results_view.back_requested.connect(self._go_home)
+        self.screenshot_view.scan_requested.connect(self.start_screenshot_translation)
+        self.screenshot_view.back_requested.connect(self._go_home)
+        self.screenshot_view.copy_requested.connect(self.copy_text)
         self.library_view.query_requested.connect(self.search)
         self.library_view.remove_requested.connect(self._remove_library_item)
 
@@ -696,6 +742,8 @@ class MainWindow(QWidget):
             self.search_box.input.selectAll()
 
     def _go_home(self, restore_result: bool = False) -> None:
+        if self._screenshot_view_active():
+            self._invalidate_screenshot_requests()
         self._show_search_page()
         if restore_result and self.results_view.current_result is not None:
             self.search_stack.setCurrentWidget(self.results_view)
@@ -725,6 +773,8 @@ class MainWindow(QWidget):
         self.search_box.input.setFocus()
 
     def open_library(self) -> None:
+        if self._screenshot_view_active():
+            self._invalidate_screenshot_requests()
         self._suggest_timer.stop()
         self.library_view.refresh()
         self.settings_view.refresh_counts()
@@ -733,6 +783,8 @@ class MainWindow(QWidget):
         self._update_topbar_state()
 
     def open_settings(self) -> None:
+        if self._screenshot_view_active():
+            self._invalidate_screenshot_requests()
         self._suggest_timer.stop()
         self.settings_view.refresh_counts()
         actual_startup = is_startup_enabled()
@@ -773,6 +825,8 @@ class MainWindow(QWidget):
     def _on_search_text_changed(self, text: str) -> None:
         if self.pages.currentWidget() is not self.search_page:
             return
+        if text and self._screenshot_view_active():
+            self._invalidate_screenshot_requests()
         if self._lookup_in_progress and text.strip().casefold() != (self._awaiting_query or ""):
             self._lookup_in_progress = False
             self._awaiting_query = None
@@ -807,6 +861,7 @@ class MainWindow(QWidget):
         query = " ".join(query.split()).strip()
         if not query:
             return
+        self._invalidate_screenshot_requests()
         self.search_box.set_text(query)
         self._suggest_timer.stop()
         self._show_search_page()
@@ -831,6 +886,8 @@ class MainWindow(QWidget):
         self._set_status(True)
 
     def _on_lookup_failed(self, message: str) -> None:
+        if self._awaiting_query is None:
+            return
         self._lookup_in_progress = False
         query = self._awaiting_query or self.search_box.text().strip()
         self._awaiting_query = None
@@ -839,6 +896,9 @@ class MainWindow(QWidget):
         self._set_status(False)
 
     def _on_escape(self) -> None:
+        if self._screenshot_view_active():
+            self._go_home()
+            return
         if self.search_stack.currentWidget() is self.suggestions_view:
             if self.results_view.current_result is not None:
                 self.search_stack.setCurrentWidget(self.results_view)
@@ -849,6 +909,13 @@ class MainWindow(QWidget):
             self.search_box.clear()
             return
         self.hide_to_edge()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape and self._screenshot_view_active():
+            self._on_escape()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _toggle_favorite(self, result: LookupResult) -> None:
         active = self.store.toggle_favorite(result)
@@ -888,6 +955,181 @@ class MainWindow(QWidget):
             text = text[:300]
         self.show_docked(focus=True, switch_to_search=True)
         self.search(text)
+
+    def start_screenshot_translation(self) -> None:
+        if self._quitting or self._capture_pending or self._selection_overlay is not None:
+            return
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        self._capture_pending = True
+        self._invalidate_screenshot_requests()
+        self._capture_screen = screen
+        self._screenshot_was_shown = bool(self.isVisible() and self._is_shown)
+        if hasattr(self, "_animation"):
+            self._animation.stop()
+        self.hide()
+        self._handle.hide()
+        self._is_shown = False
+        self._auto_hide_armed = False
+        self._outside_since = None
+        self._update_tray_action()
+        QTimer.singleShot(140, self._capture_selected_screen)
+
+    def _capture_selected_screen(self) -> None:
+        screen = self._capture_screen
+        if self._quitting:
+            self._capture_pending = False
+            return
+        if screen is None:
+            self._capture_pending = False
+            self._restore_after_capture_cancel()
+            self._show_capture_error("没有找到可截取的屏幕，请稍后重试。")
+            return
+        try:
+            capture = screen.grabWindow(0)
+        except (OSError, RuntimeError):
+            self._capture_pending = False
+            self._restore_after_capture_cancel()
+            self._show_capture_error("无法截取屏幕，请检查显示器状态后重试。")
+            return
+        if capture.isNull():
+            self._capture_pending = False
+            self._restore_after_capture_cancel()
+            self._show_capture_error("无法截取屏幕，请稍后重试。")
+            return
+        try:
+            overlay = ScreenSelectionOverlay(screen, capture)
+        except (OSError, RuntimeError):
+            self._capture_pending = False
+            self._restore_after_capture_cancel()
+            self._show_capture_error("无法创建截图选区，请稍后重试。")
+            return
+        self._selection_overlay = overlay
+        self._capture_pending = False
+        overlay.selected.connect(self._on_screenshot_selected)
+        overlay.cancelled.connect(self._on_screenshot_cancelled)
+        overlay.destroyed.connect(
+            lambda _obj=None, current=overlay: self._clear_selection_overlay(current)
+        )
+        overlay.start()
+
+    def _clear_selection_overlay(self, overlay: ScreenSelectionOverlay) -> None:
+        if self._selection_overlay is overlay:
+            self._selection_overlay = None
+
+    def _on_screenshot_cancelled(self) -> None:
+        self._capture_pending = False
+        self._restore_after_capture_cancel()
+
+    def _restore_after_capture_cancel(self) -> None:
+        if self._quitting:
+            return
+        self._capture_pending = False
+        if self._screenshot_was_shown:
+            self.show_docked(focus=True, switch_to_search=False)
+            return
+        self._position_handle()
+        self._handle.show()
+        self._handle.raise_()
+        self._update_tray_action()
+
+    def _show_capture_error(self, message: str) -> None:
+        if self.isVisible():
+            self.toast.show_message(message)
+        elif self.tray.isVisible():
+            self.tray.showMessage(
+                "浮词截图翻译",
+                message,
+                QSystemTrayIcon.MessageIcon.Warning,
+                3200,
+            )
+
+    def _on_screenshot_selected(self, image: QImage) -> None:
+        self._capture_pending = False
+        self._screenshot_image = image.copy()
+        self._screenshot_text = ""
+        self._screenshot_confidence = 0.0
+        self._suggest_timer.stop()
+        self._lookup_in_progress = False
+        self._awaiting_query = None
+        self._invalidate_screenshot_requests()
+        self.search_box.blockSignals(True)
+        self.search_box.set_text("")
+        self.search_box.blockSignals(False)
+        self._show_search_page()
+        self.screenshot_view.show_ocr_loading(image)
+        self.search_stack.setCurrentWidget(self.screenshot_view)
+        self._update_topbar_state()
+        self.show_docked(focus=False, switch_to_search=False)
+        self.raise_()
+        self.activateWindow()
+        self._screenshot_request = self._ocr_service.request(image)
+
+    def _on_ocr_recognized(self, request_id: int, result: OCRText) -> None:
+        if request_id != self._screenshot_request:
+            return
+        text = result.text.strip()
+        self._screenshot_text = text
+        self._screenshot_confidence = result.confidence
+        if not text:
+            self.screenshot_view.show_error(
+                self._screenshot_image,
+                "没有识别到清晰文字。请放大文字，或重新框选更大的区域。",
+            )
+            return
+        if len(text) > 2200:
+            text = text[:2200].rsplit(" ", 1)[0].rstrip() + "…"
+            self._screenshot_text = text
+            self.toast.show_message("选中文字较多，已翻译前 2200 个字符")
+        self.screenshot_view.show_translation_loading(
+            self._screenshot_image,
+            text,
+        )
+        self._screenshot_translation_request = self._screenshot_translator.translate(text)
+
+    def _on_ocr_failed(self, request_id: int, message: str) -> None:
+        if request_id != self._screenshot_request:
+            return
+        detail = f"本地文字识别失败：{message}"
+        self.screenshot_view.show_error(self._screenshot_image, detail)
+
+    def _on_screenshot_translated(
+        self,
+        request_id: int,
+        translation: str,
+        provider: str,
+    ) -> None:
+        if request_id != self._screenshot_translation_request:
+            return
+        self.screenshot_view.show_result(
+            self._screenshot_image,
+            self._screenshot_text,
+            translation,
+            provider,
+            self._screenshot_confidence,
+        )
+        self._set_status(True)
+
+    def _on_screenshot_translation_failed(self, request_id: int, message: str) -> None:
+        if request_id != self._screenshot_translation_request:
+            return
+        self.screenshot_view.show_error(
+            self._screenshot_image,
+            message,
+            self._screenshot_text,
+        )
+        self._set_status(False)
+
+    def _screenshot_view_active(self) -> bool:
+        return (
+            self.pages.currentWidget() is self.search_page
+            and self.search_stack.currentWidget() is self.screenshot_view
+        )
+
+    def _invalidate_screenshot_requests(self) -> None:
+        self._screenshot_request = -1
+        self._screenshot_translation_request = -1
 
     def _start_drag(self, global_pos: QPoint) -> None:
         self._dragging = True
@@ -1032,6 +1274,7 @@ class MainWindow(QWidget):
             or self._pinned
             or not bool(self.store.get_setting("auto_hide", True))
             or self.pages.currentWidget() is self.settings_view
+            or self._screenshot_view_active()
             or self._dragging
         ):
             self._auto_hide_armed = False
@@ -1069,6 +1312,7 @@ class MainWindow(QWidget):
             or self._pinned
             or self._dragging
             or self.pages.currentWidget() is self.settings_view
+            or self._screenshot_view_active()
         ):
             return
         if QApplication.activeModalWidget() is not None:
@@ -1089,7 +1333,13 @@ class MainWindow(QWidget):
 
     def quit_application(self) -> None:
         self._quitting = True
+        self._auto_hide_timer.stop()
         self._hotkey.unregister()
+        self._screenshot_hotkey.unregister()
+        self._ocr_service.shutdown()
+        if self._selection_overlay is not None:
+            self._selection_overlay.close()
+            self._selection_overlay = None
         self.store.save()
         if self.player is not None:
             self.player.stop()

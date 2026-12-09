@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import ctypes
+import json
+import os
 import sys
+import time
 import traceback
 from datetime import datetime
 
@@ -13,6 +16,43 @@ from floatlex.main_window import MainWindow, app_icon
 from floatlex.storage import app_data_dir
 from floatlex.system import SingleInstance
 from floatlex.theme import stylesheet
+
+
+def run_ocr_diagnostic(image_path: str) -> int:
+    from PySide6.QtGui import QImage
+
+    from floatlex.ocr import image_to_bgr, normalize_ocr_result
+
+    output_path = app_data_dir() / "ocr-self-test.json"
+    started = time.perf_counter()
+    payload: dict[str, object] = {
+        "ok": False,
+        "image": image_path,
+    }
+    try:
+        image = QImage(image_path)
+        if image.isNull():
+            raise ValueError(f"无法读取测试图片：{image_path}")
+        from rapidocr_onnxruntime import RapidOCR
+
+        result, _timings = RapidOCR()(image_to_bgr(image))
+        parsed = normalize_ocr_result(result)
+        payload.update(
+            {
+                "ok": bool(parsed.text),
+                "text": parsed.text,
+                "confidence": parsed.confidence,
+                "line_count": parsed.line_count,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 - diagnostic reports native OCR errors.
+        payload["error"] = str(exc).strip() or exc.__class__.__name__
+    payload["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
+    output_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return 0 if payload["ok"] else 1
 
 
 def install_exception_logger() -> None:
@@ -45,6 +85,10 @@ def select_ui_font() -> QFont:
 
 
 def main() -> int:
+    diagnostic_image = os.environ.get("FLOATLEX_OCR_SELF_TEST")
+    if diagnostic_image:
+        return run_ocr_diagnostic(diagnostic_image)
+
     if sys.platform == "win32":
         try:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FloatLex.Desktop.1")

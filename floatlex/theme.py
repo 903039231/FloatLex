@@ -338,6 +338,48 @@ def stylesheet() -> str:
         border: 1px solid #DDE9F8;
         border-radius: 16px;
     }}
+    QFrame#screenshotHeader {{
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+            stop:0 #10243E, stop:0.55 #174A70, stop:1 #0C766F);
+        border: 1px solid #285875;
+        border-radius: 16px;
+    }}
+    QLabel#screenshotEyebrow {{
+        color: #98DDF2;
+        font-size: 9px;
+        font-weight: 700;
+    }}
+    QLabel#screenshotTitle {{
+        color: white;
+        font-size: 20px;
+        font-weight: 700;
+    }}
+    QLabel#screenshotSubtitle {{
+        color: #C7E1EE;
+        font-size: 11px;
+    }}
+    QLabel#screenshotBadge {{
+        color: #B8F3E8;
+        background: rgba(92, 224, 205, 30);
+        border: 1px solid rgba(132, 241, 225, 60);
+        border-radius: 7px;
+        padding: 2px 7px;
+        font-size: 8px;
+        font-weight: 700;
+    }}
+    QFrame#ocrCard {{
+        background: white;
+        border: 1px solid {c["border"]};
+        border-radius: 14px;
+    }}
+    QLabel#ocrConfidence {{
+        color: #087D69;
+        background: {c["mint_soft"]};
+        border-radius: 6px;
+        padding: 2px 6px;
+        font-size: 9px;
+        font-weight: 700;
+    }}
     QFrame#homeHero {{
         background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
             stop:0 #2E6FE9, stop:0.56 #3478F6, stop:1 #13BFA9);
@@ -577,6 +619,16 @@ def draw_icon(
     if name == "search":
         painter.drawEllipse(QPointF(10.4, 10.4), 5.5, 5.5)
         painter.drawLine(QPointF(14.5, 14.5), QPointF(20.0, 20.0))
+    elif name == "scan":
+        painter.drawLine(QPointF(4.0, 8.2), QPointF(4.0, 4.0))
+        painter.drawLine(QPointF(4.0, 4.0), QPointF(8.2, 4.0))
+        painter.drawLine(QPointF(15.8, 4.0), QPointF(20.0, 4.0))
+        painter.drawLine(QPointF(20.0, 4.0), QPointF(20.0, 8.2))
+        painter.drawLine(QPointF(20.0, 15.8), QPointF(20.0, 20.0))
+        painter.drawLine(QPointF(20.0, 20.0), QPointF(15.8, 20.0))
+        painter.drawLine(QPointF(8.2, 20.0), QPointF(4.0, 20.0))
+        painter.drawLine(QPointF(4.0, 20.0), QPointF(4.0, 15.8))
+        painter.drawLine(QPointF(7.0, 12.0), QPointF(17.0, 12.0))
     elif name == "close":
         painter.drawLine(QPointF(7.0, 7.0), QPointF(17.0, 17.0))
         painter.drawLine(QPointF(17.0, 7.0), QPointF(7.0, 17.0))

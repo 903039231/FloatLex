@@ -13,7 +13,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 FloatLex/1.0"
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 FloatLex/1.1"
 )
 YOUDao_DICT_URL = "https://dict.youdao.com/jsonapi"
 YOUDao_SUGGEST_URL = "https://dict.youdao.com/suggest"
@@ -656,3 +656,123 @@ class DictionaryService(QObject):
         )
         self._pending.pop(token, None)
         self.lookup_ready.emit(result)
+
+
+class TextTranslationService(QObject):
+    translated = Signal(int, str, str)
+    failed = Signal(int, str)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._manager = QNetworkAccessManager(self)
+        self._serial = 0
+        self._pending: dict[int, dict[str, Any]] = {}
+
+    def translate(self, raw_text: str) -> int:
+        text = re.sub(r"\s+", " ", raw_text).strip()
+        self._serial += 1
+        token = self._serial
+        if not text:
+            QTimer.singleShot(0, lambda t=token: self.failed.emit(t, "没有可翻译的文字"))
+            return token
+        target = "en" if contains_chinese(text) else "zh-CN"
+        self._pending[token] = {
+            "query": text,
+            "target": target,
+            "google": "",
+            "mymemory": "",
+            "failed": set(),
+        }
+        self._request(token, "google")
+        self._request(token, "mymemory")
+        return token
+
+    def _request(self, token: int, provider: str) -> None:
+        pending = self._pending.get(token)
+        if pending is None:
+            return
+        query = str(pending["query"])
+        target = str(pending["target"])
+        if provider == "mymemory":
+            source = "zh-CN" if target == "en" else "en"
+            url = QUrl(MYMEMORY_URL)
+            url.setQuery(f"q={quote(query)}&langpair={quote(source + '|' + target)}")
+        else:
+            url = QUrl(GOOGLE_TRANSLATE_URL)
+            url.setQuery(
+                "client=gtx&sl=auto&tl="
+                + quote(target)
+                + "&dt=t&q="
+                + quote(query)
+            )
+        request = QNetworkRequest(url)
+        request.setRawHeader(b"User-Agent", USER_AGENT.encode())
+        request.setRawHeader(b"Accept", b"application/json,text/plain,*/*")
+        request.setRawHeader(b"Accept-Language", b"zh-CN,zh;q=0.9,en;q=0.8")
+        request.setTransferTimeout(8000)
+        reply = self._manager.get(request)
+        reply.setProperty(
+            "floatlex_quick_translation",
+            {"token": token, "provider": provider},
+        )
+        reply.finished.connect(lambda r=reply: self._handle_reply(r))
+
+    def _handle_reply(self, reply: QNetworkReply) -> None:
+        context = reply.property("floatlex_quick_translation") or {}
+        reply.deleteLater()
+        token = int(context.get("token") or 0)
+        provider = str(context.get("provider") or "")
+        pending = self._pending.get(token)
+        if pending is None:
+            return
+        try:
+            raw = bytes(reply.readAll())
+        except RuntimeError:
+            return
+        translated = ""
+        if reply.error() == QNetworkReply.NetworkError.NoError:
+            try:
+                data: Any = json.loads(raw.decode("utf-8", "replace"))
+            except (ValueError, UnicodeDecodeError):
+                data = None
+            if provider == "mymemory" and isinstance(data, dict):
+                translated = parse_mymemory(data)
+            elif provider == "google" and isinstance(data, list):
+                translated, _detected = parse_google_translation(data)
+
+        if translated and translated.strip().casefold() != str(pending["query"]).casefold():
+            translated = clean_translation(
+                translated,
+                str(pending["query"]),
+                str(pending["target"]),
+            )
+            pending[provider] = translated
+            if provider == "google" or "google" in pending["failed"]:
+                self._finish(token, translated, provider)
+            else:
+                QTimer.singleShot(
+                    1150,
+                    lambda t=token: self._mymemory_fallback(t),
+                )
+            return
+
+        pending["failed"].add(provider)
+        if provider == "mymemory" and pending.get("google"):
+            self._finish(token, str(pending["google"]), "google")
+        elif provider == "google" and pending.get("mymemory"):
+            self._finish(token, str(pending["mymemory"]), "mymemory")
+        elif {"google", "mymemory"}.issubset(pending["failed"]):
+            self._pending.pop(token, None)
+            self.failed.emit(token, "翻译服务暂时不可用，请检查网络后重试。")
+
+    def _mymemory_fallback(self, token: int) -> None:
+        pending = self._pending.get(token)
+        if pending is None or not pending.get("mymemory"):
+            return
+        self._finish(token, str(pending["mymemory"]), "mymemory")
+
+    def _finish(self, token: int, text: str, provider: str) -> None:
+        if self._pending.pop(token, None) is None:
+            return
+        label = "Google 翻译" if provider == "google" else "MyMemory 翻译"
+        self.translated.emit(token, text, label)

@@ -21,13 +21,15 @@ if (-not (Test-Path -LiteralPath $sourceExe)) {
     throw "Build failed: dist\FloatLex.exe was not created."
 }
 
-$packageName = "FloatLex-Windows-x64-v1.0.0"
+$packageName = "FloatLex-Windows-x64-v1.1.0"
 $packageDir = Join-Path $PSScriptRoot "outputs\$packageName"
 $packageZip = Join-Path $PSScriptRoot "outputs\$packageName.zip"
+$standaloneExe = Join-Path $PSScriptRoot "outputs\FloatLex.exe"
 New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
 Copy-Item -LiteralPath $sourceExe -Destination (Join-Path $packageDir "FloatLex.exe") -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "README.md") -Destination $packageDir -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "assets\app_icon.ico") -Destination $packageDir -Force
+Copy-Item -LiteralPath $sourceExe -Destination $standaloneExe -Force
 
 if (Test-Path -LiteralPath $packageZip) {
     Remove-Item -LiteralPath $packageZip -Force
@@ -35,8 +37,15 @@ if (Test-Path -LiteralPath $packageZip) {
 Compress-Archive -Path (Join-Path $packageDir "*") -DestinationPath $packageZip -CompressionLevel Optimal
 
 $hash = (Get-FileHash -LiteralPath $packageZip -Algorithm SHA256).Hash
+$exeHash = (Get-FileHash -LiteralPath $standaloneExe -Algorithm SHA256).Hash
+$checksumPath = Join-Path $PSScriptRoot "outputs\FloatLex-v1.1.0-SHA256.txt"
+@(
+    "$exeHash  FloatLex.exe"
+    "$hash  $packageName.zip"
+) | Set-Content -LiteralPath $checksumPath -Encoding ascii
 Write-Host ""
 Write-Host "Build complete:" -ForegroundColor Green
 Write-Host "  EXE: $sourceExe"
 Write-Host "  ZIP: $packageZip"
 Write-Host "  SHA256: $hash"
+Write-Host "  Checksums: $checksumPath"

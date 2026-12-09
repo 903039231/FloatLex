@@ -2,15 +2,22 @@
 
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_all
 
-ROOT = Path.cwd()
+
+ROOT = Path(SPECPATH).resolve()
+rapid_datas, rapid_binaries, rapid_hiddenimports = collect_all("rapidocr_onnxruntime")
 
 a = Analysis(
     ["main.py"],
     pathex=[str(ROOT)],
-    binaries=[],
-    datas=[(str(ROOT / "assets"), "assets")],
-    hiddenimports=["PySide6.QtNetwork", "PySide6.QtMultimedia"],
+    binaries=rapid_binaries,
+    datas=[(str(ROOT / "assets"), "assets"), *rapid_datas],
+    hiddenimports=[
+        "PySide6.QtNetwork",
+        "PySide6.QtMultimedia",
+        *rapid_hiddenimports,
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -43,6 +50,31 @@ a = Analysis(
         "PySide6.QtHttpServer",
         "PySide6.QtSvg",
         "PySide6.QtSvgWidgets",
+        "torch",
+        "torchaudio",
+        "torchvision",
+        "tensorflow",
+        "keras",
+        "jax",
+        "flax",
+        "matplotlib",
+        "seaborn",
+        "pandas",
+        "scipy",
+        "sklearn",
+        "transformers",
+        "paddle",
+        "paddleocr",
+        "timm",
+        "tensorrt",
+        "openvino",
+        "accelerate",
+        "datasets",
+        "tensorboard",
+        "IPython",
+        "jupyter",
+        "notebook",
+        "tkinter",
     ],
     noarchive=False,
     optimize=1,
